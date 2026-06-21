@@ -28,6 +28,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .expect("Failed to write lfs.h");
 
+    // string.c only exists as a workaround for clang not finding string.h
+    // on freestanding/no_std targets. On hosted targets (Linux, macOS,
+    // Windows) the real libc/UCRT already provides these symbols, and
+    // statically linking both leads to LNK2005 on MSVC -- Windows' static
+    // linker, unlike Unix dynamic linking against glibc, treats this as a
+    // hard duplicate-symbol conflict. Only compile it for bare-metal
+    // targets. CARGO_CFG_TARGET_OS is set by Cargo for every build
+    // script based on the target's actual `target_os` cfg value;
+    // freestanding targets report "none" by convention, so this tracks
+    // the real target rather than parsing the triple string by hand.
+    let is_freestanding = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none");
+
     let mut builder = cc::Build::new();
     let builder = builder
         .flag("-std=c99")
@@ -37,8 +49,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .include(&out_path)
         .include(littlefs_path)
         .file(format!("{littlefs_path}/lfs.c"))
-        .file(format!("{littlefs_path}/lfs_util.c"))
-        .file("string.c");
+        .file(format!("{littlefs_path}/lfs_util.c"));
+    let builder = if is_freestanding {
+        builder.file("string.c")
+    } else {
+        builder
+    };
 
     #[cfg(feature = "software-intrinsics")]
     let builder = builder.flag("-DLFS_NO_INTRINSICS");
